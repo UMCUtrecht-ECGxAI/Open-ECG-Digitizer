@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 import torch
+from pathlib import Path
 from torchvision.io import decode_image
 from tqdm import tqdm
 from yacs.config import CfgNode as CN
@@ -51,12 +52,24 @@ def copy_file_structure(src: str, dst: str) -> None:
 
 
 def decode_and_prepare_image(file_path: str) -> torch.Tensor:
-    image: torch.Tensor = decode_image(file_path, mode="RGB")
+    if Path(file_path).suffix.lower() == ".pdf":
+        import fitz  # pip install pymupdf
+        doc  = fitz.open(file_path)
+        page = doc[0]  # first page
+        pix  = page.get_pixmap(dpi=150)
+        image = torch.tensor(
+            __import__("numpy").frombuffer(pix.samples, dtype="uint8")
+            .reshape(pix.height, pix.width, pix.n)
+        ).permute(2, 0, 1)  # HWC → CHW
+    else:
+        image = decode_image(file_path, mode="RGB")
+
     C, H, W = image.shape
     if C == 1:
         image = image.expand(3, H, W)
     elif C == 4:
         image = image[:3]
+
     return image.unsqueeze(0)
 
 
