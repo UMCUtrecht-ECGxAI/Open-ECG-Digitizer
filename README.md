@@ -1,6 +1,6 @@
 # Open ECG Digitizer
 
-[![npj Digital Medicine](https://img.shields.io/badge/npj_Digital_Medicine-paper-00cc66.svg)](https://doi.org/10.1038/s41746-025-02327-1) [![ECG-Image-Database on Kaggle](https://img.shields.io/badge/Kaggle-ECG--Image--Database-20BEFF.svg)](https://www.kaggle.com/datasets/physionet/ecg-image-database) ![Tests](https://github.com/Ahus-AIM/Electrocardiogram-Digitization/actions/workflows/test.yml/badge.svg?branch=main) ![](https://img.shields.io/badge/%20style-google-3666d6.svg) [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/release/python-31211/)
+[![npj Digital Medicine](https://img.shields.io/badge/npj_Digital_Medicine-paper-00cc66.svg)](https://doi.org/10.1038/s41746-025-02327-1) [![ECG-Image-Database on Kaggle](https://img.shields.io/badge/Kaggle-ECG--Image--Database-20BEFF.svg)](https://www.kaggle.com/datasets/physionet/ecg-image-database) ![Tests](https://github.com/Ahus-AIM/Electrocardiogram-Digitization/actions/workflows/test.yml/badge.svg?branch=main) ![](https://img.shields.io/badge/%20style-google-3666d6.svg) [![Python](https://img.shields.io/badge/python-3.10.2-blue.svg)](https://www.python.org/downloads/release/python-3102/)
 
 This repository provides a highly configurable tool for digitizing 12-lead ECGs, extracting raw time series data from scanned images or photographs (e.g., taken with a phone). It supports any subset of the 12 standard leads and is robust to perspective distortions and image quality variations.
 
@@ -42,15 +42,15 @@ Below is an overview of their purpose and debugging relevance, in approximate ex
 
 ## Installation
 
-**Requirements:** Python 3.12 or later.
+**Requirements:** Python 3.10.2 or later.
 
 > [!NOTE]
 > This setup has been tested on Ubuntu 24.04.2 and Debian 12 with CUDA. You need to install git-lfs to download the weights.
 
-1. Ensure you have installed python3.12, git and git-lfs.
+1. Ensure you have installed python3.10 (3.10.2 or later), git and git-lfs.
 2. Clone the repository: ```git clone git@github.com:Ahus-AIM/Electrocardiogram-Digitization.git```
 3. Navigate to the project_source_code folder.
-4. Create and activate a virtual environment: ```python3.12 -m venv venv && source venv/bin/activate```
+4. Create and activate a virtual environment: ```python3.10 -m venv venv && source venv/bin/activate```
 5. Install dependencies ```python3 -m pip install -r requirements.txt```
 6. Download the pre-trained weights: ```git lfs pull```
 
