@@ -149,20 +149,35 @@ def save_matching_cost(got_values: dict[str, Any], output_basepath: str, file_pa
     _append_metadata(output_basepath, _metadata_row(got_values, file_path or output_basepath))
 
 
-METADATA_HEADER = ["file_path", "Filename", "matching_cost", "is_flipped", "lead_layout"]
+METADATA_HEADER = ["file_path", "Filename", "matching_cost", "is_flipped", "lead_layout", "Gain", "SampleBase"]
+# Every ECG is assumed to span 10 seconds, so SampleBase (Hz) = samples per lead / 10.
+ECG_DURATION_S = 10.0
+# Saved signals are in microvolts, so one stored unit is 1 uV.
+GAIN_UV_PER_UNIT = 1.0
+
+
+def _sample_base(got_values: dict[str, Any]) -> int | float | str:
+    """Sampling rate in Hz of the saved signal, or '' if there is no signal."""
+    canonical = canonical_from_got_values(got_values)
+    if canonical is None:
+        return ""
+    rate = canonical.shape[-1] / ECG_DURATION_S
+    return int(rate) if float(rate).is_integer() else rate
 
 
 def _metadata_row(got_values: dict[str, Any], file_path: str) -> str:
-    """One CSV row: full path of the input file, its file name, and the digitization results."""
+    """One CSV row: full input path, file name without extension, digitization results, gain and sample rate."""
     cost = got_values.get("signal", {}).get("layout_matching_cost", float("nan"))
     buffer = io.StringIO()
     csv.writer(buffer, lineterminator="\n").writerow(
         [
             os.path.abspath(file_path),
-            os.path.basename(file_path),
+            os.path.splitext(os.path.basename(file_path))[0],
             cost,
             got_values.get("is_flipped", False),
             got_values.get("layout_name", ""),
+            GAIN_UV_PER_UNIT,
+            _sample_base(got_values),
         ]
     )
     return buffer.getvalue()
