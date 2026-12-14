@@ -152,8 +152,8 @@ def save_matching_cost(got_values: dict[str, Any], output_basepath: str, file_pa
 METADATA_HEADER = ["file_path", "Filename", "matching_cost", "is_flipped", "lead_layout", "Gain", "SampleBase"]
 # Every ECG is assumed to span 10 seconds, so SampleBase (Hz) = samples per lead / 10.
 ECG_DURATION_S = 10.0
-# Saved signals are in microvolts, so one stored unit is 1 uV.
-GAIN_UV_PER_UNIT = 1.0
+# Gain in mV per stored unit: saved signals are in microvolts, so one unit is 0.001 mV.
+GAIN_MV_PER_UNIT = 0.001
 
 
 def _sample_base(got_values: dict[str, Any]) -> int | float | str:
@@ -176,7 +176,7 @@ def _metadata_row(got_values: dict[str, Any], file_path: str) -> str:
             cost,
             got_values.get("is_flipped", False),
             got_values.get("layout_name", ""),
-            GAIN_UV_PER_UNIT,
+            GAIN_MV_PER_UNIT,
             _sample_base(got_values),
         ]
     )
