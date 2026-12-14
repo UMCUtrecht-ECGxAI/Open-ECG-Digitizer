@@ -1,14 +1,12 @@
 import os
-from typing import Any
+from typing import Any, cast
 
 import matplotlib.pyplot as plt
-import networkx as nx
 import numpy as np
 import numpy.typing as npt
 import torch
-from skimage.feature import peak_local_max
-from sklearn.neighbors import NearestNeighbors
-from torch_tps import ThinPlateSpline
+
+from src.seed import image_generator
 
 DEBUG = False
 # If DEBUG is True, specify a directory to save plots
@@ -165,6 +163,8 @@ class Dewarper(torch.nn.Module):
         self.channel = grid_probabilities_conv.sum(1).squeeze().cpu()  # Move to CPU for peak_local_max
         self.channel /= self.channel.max()
 
+        from skimage.feature import peak_local_max
+
         self.local_maxima = peak_local_max(
             self.channel.numpy(),  # peak_local_max requires numpy
             min_distance=int(self.target_grid_size * self.min_peak_distance_factor),
@@ -195,6 +195,9 @@ class Dewarper(torch.nn.Module):
             self.final_local_maxima = np.array([])
             self.final_edges = []
             return
+
+        import networkx as nx
+        from sklearn.neighbors import NearestNeighbors
 
         knn = NearestNeighbors(n_neighbors=self.nn_neighbors, algorithm="ball_tree", p=1)
         knn.fit(self.local_maxima)
@@ -394,7 +397,7 @@ class Dewarper(torch.nn.Module):
         coordinates = torch.from_numpy(self.final_local_maxima.copy()).float().to(self.device)
         edges_tensor = torch.tensor(self.final_edges, dtype=torch.long).to(self.device)
 
-        with torch.enable_grad():  # type: ignore
+        with cast(Any, torch.enable_grad)():
             positions = torch.nn.Parameter(coordinates, requires_grad=True).to(self.device)
             optimizer = torch.optim.Adam([positions], lr=self.optimizer_lr)
 
@@ -434,10 +437,12 @@ class Dewarper(torch.nn.Module):
         height, width = self.grid_probabilities.shape
         size = torch.tensor([height, width], dtype=torch.float32).to(device)
 
+        from torch_tps import ThinPlateSpline
+
         tps = ThinPlateSpline(1, device=device, order=1)
 
         # Sample control points for TPS if there are too many
-        indices = torch.randperm(input_ctrl.shape[0])[: self.max_num_warp_points]
+        indices = torch.randperm(input_ctrl.shape[0], generator=image_generator())[: self.max_num_warp_points]
         sampled_input_ctrl = input_ctrl[indices]
         sampled_output_ctrl = output_ctrl[indices]
         try:

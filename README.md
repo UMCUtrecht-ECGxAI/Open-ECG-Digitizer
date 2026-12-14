@@ -1,6 +1,6 @@
 # Open ECG Digitizer
 
-[![arXiv](https://img.shields.io/badge/arXiv-2510.19590-00cc66.svg)](https://arxiv.org/abs/2510.19590) ![Tests](https://github.com/Ahus-AIM/Electrocardiogram-Digitization/actions/workflows/test.yml/badge.svg?branch=main) ![](https://img.shields.io/badge/%20style-google-3666d6.svg) [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/release/python-31211/)
+[![npj Digital Medicine](https://img.shields.io/badge/npj_Digital_Medicine-paper-00cc66.svg)](https://doi.org/10.1038/s41746-025-02327-1) [![ECG-Image-Database on Kaggle](https://img.shields.io/badge/Kaggle-ECG--Image--Database-20BEFF.svg)](https://www.kaggle.com/datasets/physionet/ecg-image-database) ![Tests](https://github.com/Ahus-AIM/Electrocardiogram-Digitization/actions/workflows/test.yml/badge.svg?branch=main) ![](https://img.shields.io/badge/%20style-google-3666d6.svg) [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/release/python-31211/)
 
 This repository provides a highly configurable tool for digitizing 12-lead ECGs, extracting raw time series data from scanned images or photographs (e.g., taken with a phone). It supports any subset of the 12 standard leads and is robust to perspective distortions and image quality variations.
 
@@ -60,9 +60,23 @@ Below is an overview of their purpose and debugging relevance, in approximate ex
 3. Run: ```python3 -m src.digitize --config src/config/your_config_file.yml```
 4. You can also override the config file, for example: ```python3 -m src.digitize --config src/config/your_config_file.yml DATA.output_path=my_output/folder```
 
+Each ECG starts with seed 42 by default. On the same hardware and software, its sampled grid points, noise and signals are reproducible across runs and independent of folder order. Use `--seed N` to select another sequence. With `DATA.save_mode=timeseries_only`, the standard non-dewarping pipeline uses up to four CPU workers for grid calibration and tracing. Set `--signal-workers 0` for serial inference. PNG export uses up to six CPU processes. Use `--plot-workers 0` for in-process export.
+
 > [!NOTE]
 > The output values are expressed in **microvolts (µV)**.
 
+## Training dataset
+The dataset is publicly available on Hugging Face:
+[huggingface.co/datasets/Ahus-AIM/Open-ECG-Digitizer-Development-Dataset](https://huggingface.co/datasets/Ahus-AIM/Open-ECG-Digitizer-Development-Dataset)
+
+### Dataset characteristics
+- Multiple grid types, colors and sizes
+- Perspective distortions, varying illumination, and noise
+- Pixel-level annotations for ECG traces, grid, and background
+
+The dataset is intended to support:
+- Retraining or fine-tuning of the segmentation network
+- Development of alternative ECG digitization approaches
 
 ## Train on custom dataset
 1. Change `data_path` for TRAIN, VAL and TEST in [src/config/unet.yml](src/config/unet.yml) to the locations of the custom dataset.
@@ -72,10 +86,28 @@ Below is an overview of their purpose and debugging relevance, in approximate ex
 
 If you use this code or dataset in your research, **please cite the following paper**:
 ```bibtex
-@misc{stenhede_digitizing_2025,
+@article{stenhede_digitizing_2026,
   title        = {Digitizing Paper {ECGs} at Scale: An Open-Source Algorithm for Clinical Research},
   author       = {Stenhede, Elias and Bjørnstad, Agnar Martin and Ranjbar, Arian},
-  year         = {2025},
-  doi          = {10.48550/ARXIV.2510.19590},
+  journal      = {npj Digital Medicine},
+  year         = {2026},
+  doi          = {10.1038/s41746-025-02327-1},
+  url          = {https://doi.org/10.1038/s41746-025-02327-1},
   shorttitle   = {Digitizing Paper {ECGs} at Scale}
 }
+```
+
+If you use ECG-Image-Database, please also cite the dataset paper.
+
+```bibtex
+@article{reyna_ecg_image_database_2026,
+  author  = {Reyna, Matthew A. and {Deepanshi} and Weigle, Audrey T. and Koscova, Zuzana and Campbell, Kiersten and Kodthalu Shivashankara, Kshama and Saghafi, Soheil and Nikookar, Sepideh and Motie-Shirazi, Mohsen and Kiarashi, Yashar and Seyedi, Salman and Hassannia, Mohammadsina and Bj{\o}rnstad, Agnar M. and Stenhede, Elias and Ranjbar, Arian and Clifford, Gari D. and Sameni, Reza},
+  title   = {{ECG}-image-database: large-scale paired {ECG} images and time-series with real-world artifacts; a foundation for computerized {ECG} digitization and analysis},
+  journal = {Physiological Measurement},
+  year    = {2026},
+  volume  = {47},
+  number  = {7},
+  pages   = {075015},
+  doi     = {10.1088/1361-6579/ae85b2}
+}
+```

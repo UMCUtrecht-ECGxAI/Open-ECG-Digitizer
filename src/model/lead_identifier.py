@@ -169,8 +169,8 @@ class LeadIdentifier:
                 rhythm_corrs[:, 6] = self._inflate_cossim(rhythm_corrs[:, 6])
                 rhythm_corrs[:, 10] = self._inflate_cossim(rhythm_corrs[:, 10])
             try:
-                row_idx, col_idx = linear_sum_assignment(-rhythm_corrs)
-                for i_r, i_c in zip(row_idx, col_idx):
+                rhythm_rows, canonical_columns = linear_sum_assignment(-rhythm_corrs)
+                for i_r, i_c in zip(rhythm_rows, canonical_columns):
                     corr_val: float = rhythm_corrs[i_r, i_c]
                     print(f"Rhythm {i_r} → Canonical {canonical_order[i_c]} (corr={corr_val:.2f})")
                     canonical[i_c, :] = lines[-num_rhythm_leads + i_r, :]
@@ -256,17 +256,32 @@ class LeadIdentifier:
     ) -> list[tuple[str, float, float]]:
         if lead_names is None:
             lead_names = self.LEAD_CHANNEL_ORDER
-        _, C, H, W = probs_tensor.shape
-        arr: NDArray[Any] = probs_tensor[0].cpu().numpy()
+        _, _, H, W = probs_tensor.shape
+        channels = probs_tensor[0]
+        if channels.is_cuda:
+            channels = channels[: len(lead_names)]
+            # Reduce each axis first, so only two short projections per lead
+            # need double precision for the coordinate-weighted sums.
+            dtype = torch.float64 if channels.dtype == torch.float64 else torch.float32
+            rows = channels.sum(dim=2, dtype=dtype).double()
+            cols = channels.sum(dim=1, dtype=dtype).double()
+            mass = rows.sum(dim=1)
+            x = (cols * torch.arange(W, device=channels.device)).sum(dim=1) / mass
+            y = (rows * torch.arange(H, device=channels.device)).sum(dim=1) / mass
+            centers = torch.stack((mass, x, y), dim=1).tolist()
+            return [(name, x_pos, y_pos) for name, (m, x_pos, y_pos) in zip(lead_names, centers, strict=True) if m != 0]
+
+        arr: NDArray[Any] = channels.cpu().numpy()
         pts: list[tuple[str, float, float]] = []
+        xs = np.arange(W, dtype=np.float64)[None, :]
+        ys = np.arange(H, dtype=np.float64)[:, None]
         for i, name in enumerate(lead_names):
             channel: NDArray[Any] = arr[i]
-            if np.sum(channel) == 0:
+            mass = np.sum(channel)
+            if mass == 0:
                 continue
-            x_fmap: NDArray[np.float64] = np.arange(W).reshape(1, W).repeat(H, axis=0).astype(np.float64)
-            y_fmap: NDArray[np.float64] = np.arange(H).reshape(H, 1).repeat(W, axis=1).astype(np.float64)
-            x_com: float = float(np.sum(x_fmap * channel) / np.sum(channel))
-            y_com: float = float(np.sum(y_fmap * channel) / np.sum(channel))
+            x_com = float(np.sum(np.multiply(xs, channel, order="C")) / mass)
+            y_com = float(np.sum(np.multiply(ys, channel, order="C")) / mass)
             pts.append((name, x_com, y_com))
         return pts
 
@@ -447,6 +462,15 @@ class LeadIdentifier:
                 should_check_flipped = True
         return layouts, should_check_flipped
 
+    def detect_leads(self, feature_map: torch.Tensor, threshold: float = 0.8) -> list[tuple[str, float, float]]:
+        self.unet.eval()
+        with torch.no_grad():
+            logits: torch.Tensor = self.unet(feature_map.to(self.device))  # [1,13,H,W]
+            probs: torch.Tensor = torch.softmax(logits, dim=1)[:, :12]  # [1,12,H,W]
+            probs[:, 0] = 0  # Ignore the position of the "I" lead as it is particularly prone to false positives.
+        probs[probs < threshold] = 0
+        return self._extract_lead_points(probs, self.LEAD_CHANNEL_ORDER)
+
     def __call__(
         self,
         lines: torch.Tensor,
@@ -455,6 +479,17 @@ class LeadIdentifier:
         threshold: float = 0.8,
         mv_per_mm: float = 0.1,
         layout_should_include_substring: Optional[str] = None,
+    ) -> dict[str, Any]:
+        detected = self.detect_leads(feature_map, threshold)
+        return self.identify_lines(lines, avg_pixel_per_mm, detected, mv_per_mm, layout_should_include_substring)
+
+    def identify_lines(
+        self,
+        lines: torch.Tensor,
+        avg_pixel_per_mm: float,
+        detected: list[tuple[str, float, float]],
+        mv_per_mm: float = 0.1,
+        layout_should_include_substring: str | None = None,
     ) -> dict[str, Any]:
         lines = self._merge_nonoverlapping_lines(lines)
         lines = -self.normalize(lines, avg_pixel_per_mm, mv_per_mm)
@@ -468,13 +503,6 @@ class LeadIdentifier:
         # layouts, check_flipped = self._restrict_cabrera_layouts_if_needed(lines, layouts, self.possibly_flipped)
 
         rows_in_layout: int = lines.shape[0]
-        self.unet.eval()
-        with torch.no_grad():
-            logits: torch.Tensor = self.unet(feature_map.to(self.device))  # [1,13,H,W]
-            probs: torch.Tensor = torch.softmax(logits, dim=1)[:, :12]  # [1,12,H,W]
-            probs[:, 0] = 0  # Ignore the position of the "I" lead as it is particularly prone to false positives.
-        probs[probs < threshold] = 0
-        detected: list[tuple[str, float, float]] = self._extract_lead_points(probs, self.LEAD_CHANNEL_ORDER)
         if len(detected) <= 2:
             match: dict[str, Any] = {"cost": float("inf")}
             canonical_lines: Optional[torch.Tensor] = None

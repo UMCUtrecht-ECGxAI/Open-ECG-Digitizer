@@ -1,4 +1,3 @@
-import importlib
 import math
 import os
 from collections import defaultdict
@@ -12,6 +11,11 @@ from ray.tune import Stopper
 from torch import nn
 from torch.utils.data import DataLoader
 from yacs.config import CfgNode as CN
+
+from src.config import default as config_defaults
+
+find_config_path = config_defaults.find_config_path
+import_class_from_path = config_defaults.import_class_from_path
 
 
 class EarlyStopper(Stopper):
@@ -38,24 +42,6 @@ class EarlyStopper(Stopper):
 
     def stop_all(self) -> bool:
         return False
-
-
-def find_config_path(filename: str) -> str:
-    """Tries to find the config file in . or src/config.
-
-    Args:
-        filename: Config file name or path.
-
-    Returns:
-        Absolute path to config.
-    """
-    if os.path.isfile(filename):
-        return filename
-    # Try in src/config/
-    try_path = os.path.join("src", "config", filename)
-    if os.path.isfile(try_path):
-        return try_path
-    raise FileNotFoundError(f"Could not find config file: {filename}")
 
 
 def get_data_loaders(
@@ -87,11 +73,6 @@ def get_data_loaders(
     return train_dataloader, val_dataloader, test_dataloader
 
 
-def import_class_from_path(path: str) -> Any:
-    module = importlib.import_module(".".join(path.split(".")[:-1]))
-    return getattr(module, path.split(".")[-1])
-
-
 def load_model(config: CN) -> nn.Module:
     model_class = import_class_from_path(config.MODEL.class_path)
     return model_class(**config.MODEL.KWARGS)  # type: ignore
@@ -120,7 +101,7 @@ class CosineToConstantLR(torch.optim.lr_scheduler.LRScheduler):
         self.eta_min_divisor = eta_min_divisor
         super().__init__(optimizer, -1)
 
-    def get_lr(self) -> List[float]:
+    def get_lr(self) -> List[Any]:
         """Retrieve the learning rate of each parameter group."""
         torch.optim.lr_scheduler._warn_get_lr_called_within_step(self)
 
@@ -130,7 +111,7 @@ class CosineToConstantLR(torch.optim.lr_scheduler.LRScheduler):
                 return min_lr
             return min_lr + (base_lr - min_lr) * (1 + (math.cos(math.pi * (self._step_count - 1) / self.T_max))) / 2
 
-        return [_get_lr(base_lr) for base_lr in self.base_lrs]
+        return [_get_lr(float(base_lr)) for base_lr in self.base_lrs]
 
 
 class SavePlotsEveryN:

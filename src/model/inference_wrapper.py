@@ -9,7 +9,8 @@ from torch import Tensor
 from torch.nn import Module
 from yacs.config import CfgNode as CN
 
-from src.utils import import_class_from_path
+from src.config.default import import_class_from_path
+from src.seed import DEFAULT_INFERENCE_SEED, image_random_stream, seed_inference
 
 
 @contextmanager
@@ -39,6 +40,7 @@ class InferenceWrapper(Module):
         enable_timing: bool = False,
         minimum_image_size: int = 512,
         apply_dewarping: bool = True,
+        seed: int | None = DEFAULT_INFERENCE_SEED,
     ) -> None:
         """Inference wrapper for ECG pipeline.
 
@@ -54,8 +56,11 @@ class InferenceWrapper(Module):
             enable_timing: Whether to print timings.
             minimum_image_size: Minimum allowed image size.
             apply_dewarping: Whether to apply dewarping (perspective correction is still performed regardless).
+            seed: Seed for Python, NumPy and PyTorch. Pass None to use the caller's RNG state.
         """
         super().__init__()
+        seed_inference(seed)
+        self.seed = seed
         self.config = config
         self.device = device
         self.resample_size = resample_size
@@ -90,23 +95,14 @@ class InferenceWrapper(Module):
         Returns:
             Dictionary with processed outputs and intermediate results.
         """
-        self._check_image_dimensions(image)
-        image = self.min_max_normalize(image)
-        image = image.to(self.device)
+        with image_random_stream(self.seed):
+            return self._digitize_image(image, layout_should_include_substring)
 
-        self.times = {}
-        image = self._resample_image(image)
-
-        signal_prob, grid_prob, text_prob = self._get_feature_maps(image)
-
-        with timed_section("Perspective detection", self.times):
-            alignment_params = self.perspective_detector(grid_prob)
-
-        with timed_section("Cropping", self.times):
-            source_points = self.cropper(signal_prob, alignment_params)
-
-        aligned_image, aligned_signal_prob, aligned_grid_prob, aligned_text_prob = self._align_feature_maps(
-            image, signal_prob, grid_prob, text_prob, source_points
+    def _digitize_image(
+        self, image: Tensor, layout_should_include_substring: None | str
+    ) -> dict[str, Tensor | str | float | None | dict[str, Any]]:
+        image, source_points, aligned_image, aligned_signal_prob, aligned_grid_prob, aligned_text_prob = (
+            self._aligned_maps(image)
         )
 
         with timed_section("Pixel size search", self.times):
@@ -129,14 +125,7 @@ class InferenceWrapper(Module):
             avg_pixel_per_mm,
             layout_should_include_substring=layout_should_include_substring,
         )
-        try:
-            layout_str = layout["layout"]
-            layout_is_flipped = str(layout["flip"])
-            layout_cost = layout.get("cost", 1.0)
-        except KeyError:
-            layout_str = "Unknown layout"
-            layout_is_flipped = "False"
-            layout_cost = 1.0
+        layout_str, layout_is_flipped, layout_cost = self.layout_summary(layout)
 
         return {
             "layout_name": layout_str,
@@ -161,6 +150,43 @@ class InferenceWrapper(Module):
             },
             "source_points": source_points.cpu(),
         }
+
+    @staticmethod
+    def layout_summary(layout: dict[str, Any]) -> tuple[str, str, float]:
+        try:
+            layout_str = layout["layout"]
+            layout_is_flipped = str(layout["flip"])
+            layout_cost = layout.get("cost", 1.0)
+        except KeyError:
+            layout_str = "Unknown layout"
+            layout_is_flipped = "False"
+            layout_cost = 1.0
+
+        return layout_str, layout_is_flipped, layout_cost
+
+    def _aligned_maps(self, image: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
+        self._check_image_dimensions(image)
+        if image.dtype == torch.uint8:
+            # Transfer the decoded bytes before expanding them to floating point.
+            image = image.to(self.device)
+        image = self.min_max_normalize(image).to(self.device)
+
+        self.times = {}
+        image = self._resample_image(image)
+
+        signal_prob, grid_prob, text_prob = self._get_feature_maps(image)
+
+        with timed_section("Perspective detection", self.times):
+            alignment_params = self.perspective_detector(grid_prob)
+
+        with timed_section("Cropping", self.times):
+            source_points = self.cropper(signal_prob, alignment_params)
+
+        aligned_image, aligned_signal_prob, aligned_grid_prob, aligned_text_prob = self._align_feature_maps(
+            image, signal_prob, grid_prob, text_prob, source_points
+        )
+
+        return image, source_points, aligned_image, aligned_signal_prob, aligned_grid_prob, aligned_text_prob
 
     def _align_feature_maps(
         self,
@@ -296,7 +322,8 @@ class InferenceWrapper(Module):
             return signal_prob, grid_prob, text_prob
 
     def min_max_normalize(self, image: Tensor) -> Tensor:
-        return (image - image.min()) / (image.max() - image.min())
+        minimum = image.min()
+        return (image - minimum) / (image.max() - minimum)
 
     def _load_signal_extractor(self) -> Any:
         signal_extractor_class = import_class_from_path(self.config.SIGNAL_EXTRACTOR.class_path)
@@ -330,6 +357,8 @@ class InferenceWrapper(Module):
         return dewarper
 
     def _load_layout_identifier(self) -> Any:
+        from src.model.lead_identifier import LeadIdentifier
+
         layouts = yaml.safe_load(open(self.config.LAYOUT_IDENTIFIER.config_path, "r"))
         unet_cfg = yaml.safe_load(open(self.config.LAYOUT_IDENTIFIER.unet_config_path, "r"))
         unet_class = import_class_from_path(unet_cfg["MODEL"]["class_path"])
@@ -342,10 +371,13 @@ class InferenceWrapper(Module):
         unet.eval()
 
         identifier_class = import_class_from_path(self.config.LAYOUT_IDENTIFIER.class_path)
+        kwargs = dict(self.config.LAYOUT_IDENTIFIER.KWARGS)
+        if identifier_class is LeadIdentifier:
+            kwargs["device"] = self.device
         identifier: Any = identifier_class(
             layouts=layouts,
             unet=unet,
-            **self.config.LAYOUT_IDENTIFIER.KWARGS,
+            **kwargs,
         )
         return identifier
 
@@ -355,7 +387,7 @@ class InferenceWrapper(Module):
         Args:
             segmentation_model: The model to load weights into.
         """
-        checkpoint = torch.load(self.config.SEGMENTATION_MODEL.weight_path, weights_only=True, map_location=self.device)
+        checkpoint = torch.load(self.config.SEGMENTATION_MODEL.weight_path, weights_only=True, map_location="cpu")
         if isinstance(checkpoint, tuple):
             checkpoint = checkpoint[0]
         checkpoint = {k.replace("_orig_mod.", ""): v for k, v in checkpoint.items()}
