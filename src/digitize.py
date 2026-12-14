@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import multiprocessing
 import os
 import random
@@ -143,14 +145,27 @@ def save_png_plot(got_values: dict[str, Any], canonical: torch.Tensor | None, ou
     _prepare_plot(got_values, canonical).save(output_basepath)
 
 
-def save_matching_cost(got_values: dict[str, Any], output_basepath: str) -> None:
-    _append_metadata(output_basepath, _metadata_row(got_values, output_basepath))
+def save_matching_cost(got_values: dict[str, Any], output_basepath: str, file_path: str | None = None) -> None:
+    _append_metadata(output_basepath, _metadata_row(got_values, file_path or output_basepath))
 
 
-def _metadata_row(got_values: dict[str, Any], output_basepath: str) -> str:
-    name = os.path.basename(output_basepath)
+METADATA_HEADER = ["file_path", "Filename", "matching_cost", "is_flipped", "lead_layout"]
+
+
+def _metadata_row(got_values: dict[str, Any], file_path: str) -> str:
+    """One CSV row: full path of the input file, its file name, and the digitization results."""
     cost = got_values.get("signal", {}).get("layout_matching_cost", float("nan"))
-    return f"{name},{cost},{got_values.get('is_flipped', False)},{got_values.get('layout_name', '')}\n"
+    buffer = io.StringIO()
+    csv.writer(buffer, lineterminator="\n").writerow(
+        [
+            os.path.abspath(file_path),
+            os.path.basename(file_path),
+            cost,
+            got_values.get("is_flipped", False),
+            got_values.get("layout_name", ""),
+        ]
+    )
+    return buffer.getvalue()
 
 
 def _append_metadata(output_basepath: str, row: str) -> None:
@@ -158,11 +173,18 @@ def _append_metadata(output_basepath: str, row: str) -> None:
     new = not os.path.exists(path)
     with open(path, "a") as f:
         if new:
-            f.write("file_path,matching_cost,is_flipped,lead_layout\n")
+            f.write(",".join(METADATA_HEADER) + "\n")
         f.write(row)
 
 
-def save_outputs(got_values: dict[str, Any], output_basepath: str, save_mode: str = "all", file_format: str = 'npy', save_png: bool = True) -> None:
+def save_outputs(
+    got_values: dict[str, Any],
+    output_basepath: str,
+    save_mode: str = "all",
+    file_format: str = "npy",
+    save_png: bool = True,
+    file_path: str | None = None,
+) -> None:
     canonical = canonical_from_got_values(got_values)
     if save_mode in ["all", "timeseries_only"]:
         if file_format == "csv":
@@ -172,7 +194,7 @@ def save_outputs(got_values: dict[str, Any], output_basepath: str, save_mode: st
 
     if save_png and save_mode in ["all", "png_only"]:
         save_png_plot(got_values, canonical, output_basepath)
-    save_matching_cost(got_values, output_basepath)
+    save_matching_cost(got_values, output_basepath, file_path)
 
 
 def _layout_hint(file_path: str, config: CN) -> str | None:
@@ -208,7 +230,9 @@ def process_one_file(file_path: str, config: CN, inference_wrapper: Any, save_mo
         os.makedirs(os.path.dirname(output_basepath), exist_ok=True)
         file_format = getattr(config.DATA, "file_format", "npy")
         save_png = getattr(config.DATA, "save_png", True)
-        save_outputs(got_values, output_basepath, save_mode, save_png, file_format)
+        save_outputs(
+            got_values, output_basepath, save_mode, file_format=file_format, save_png=save_png, file_path=file_path
+        )
 
 def _run_signal_batch(config: CN, paths: list[str], model: Any, workers: int, pool: ProcessPoolExecutor) -> int:
     from src.model.signal_batch import extract_record, finish_record, prepare_record
@@ -216,7 +240,7 @@ def _run_signal_batch(config: CN, paths: list[str], model: Any, workers: int, po
     def save_record(path: str, task: Future[Any], detected: list[tuple[str, float, float]]) -> int:
         try:
             result = finish_record(model, task.result(), detected, _layout_hint(path, config))
-            save_outputs(result, _output_basepath(path, config), "timeseries_only")
+            save_outputs(result, _output_basepath(path, config), "timeseries_only", file_path=path)
         except Exception as e:
             print(f"Error processing {path}: {e}")
             return 1
@@ -322,7 +346,7 @@ def _main(
                 if save_mode == "all":
                     save_timeseries_csv(canonical, base)
                 future = pool.submit(_prepare_plot(values, canonical).save, base)
-                pending.append((file_path, base, future, _metadata_row(values, base)))
+                pending.append((file_path, base, future, _metadata_row(values, file_path)))
             except Exception as e:
                 print(f"Error processing {file_path}: {e}")
                 failed += 1
