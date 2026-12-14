@@ -177,6 +177,14 @@ def _append_metadata(output_basepath: str, row: str) -> None:
         f.write(row)
 
 
+def save_timeseries(canonical: torch.Tensor | None, output_basepath: str, file_format: str = "npy") -> None:
+    """Saves the time series as <basepath>_timeseries_canonical.csv (file_format 'csv') or <basepath>.npy."""
+    if file_format == "csv":
+        save_timeseries_csv(canonical, output_basepath)
+    else:
+        save_timeseries_npy(canonical, output_basepath)
+
+
 def save_outputs(
     got_values: dict[str, Any],
     output_basepath: str,
@@ -187,10 +195,7 @@ def save_outputs(
 ) -> None:
     canonical = canonical_from_got_values(got_values)
     if save_mode in ["all", "timeseries_only"]:
-        if file_format == "csv":
-            save_timeseries_csv(canonical, output_basepath)
-        else:
-            save_timeseries_npy(canonical, output_basepath)
+        save_timeseries(canonical, output_basepath, file_format)
 
     if save_png and save_mode in ["all", "png_only"]:
         save_png_plot(got_values, canonical, output_basepath)
@@ -240,7 +245,8 @@ def _run_signal_batch(config: CN, paths: list[str], model: Any, workers: int, po
     def save_record(path: str, task: Future[Any], detected: list[tuple[str, float, float]]) -> int:
         try:
             result = finish_record(model, task.result(), detected, _layout_hint(path, config))
-            save_outputs(result, _output_basepath(path, config), "timeseries_only", file_path=path)
+            file_format = config.DATA.get("file_format", "npy")
+            save_outputs(result, _output_basepath(path, config), "timeseries_only", file_format, file_path=path)
         except Exception as e:
             print(f"Error processing {path}: {e}")
             return 1
@@ -327,7 +333,8 @@ def _main(
 
     with ExitStack() as stack:
         pool = None
-        if plot_workers > 1 and save_mode in ("all", "png_only") and config.DATA.get("output_path"):
+        save_png = config.DATA.get("save_png", True)
+        if plot_workers > 1 and save_png and save_mode in ("all", "png_only") and config.DATA.get("output_path"):
             pool = stack.enter_context(
                 ProcessPoolExecutor(max_workers=plot_workers, mp_context=multiprocessing.get_context("spawn"))
             )
@@ -344,7 +351,7 @@ def _main(
                     finish_oldest()
                 canonical = canonical_from_got_values(values)
                 if save_mode == "all":
-                    save_timeseries_csv(canonical, base)
+                    save_timeseries(canonical, base, config.DATA.get("file_format", "npy"))
                 future = pool.submit(_prepare_plot(values, canonical).save, base)
                 pending.append((file_path, base, future, _metadata_row(values, file_path)))
             except Exception as e:
