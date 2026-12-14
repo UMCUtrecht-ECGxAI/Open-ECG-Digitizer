@@ -9,7 +9,7 @@ from torch import Tensor
 from torch.nn import Module
 from yacs.config import CfgNode as CN
 
-from src.config.default import import_class_from_path
+from src.config.default import import_class_from_path, resolve_repo_path
 from src.seed import DEFAULT_INFERENCE_SEED, image_random_stream, seed_inference
 
 
@@ -359,13 +359,12 @@ class InferenceWrapper(Module):
     def _load_layout_identifier(self) -> Any:
         from src.model.lead_identifier import LeadIdentifier
 
-        layouts = yaml.safe_load(open(self.config.LAYOUT_IDENTIFIER.config_path, "r"))
-        unet_cfg = yaml.safe_load(open(self.config.LAYOUT_IDENTIFIER.unet_config_path, "r"))
+        layouts = yaml.safe_load(open(resolve_repo_path(self.config.LAYOUT_IDENTIFIER.config_path), "r"))
+        unet_cfg = yaml.safe_load(open(resolve_repo_path(self.config.LAYOUT_IDENTIFIER.unet_config_path), "r"))
         unet_class = import_class_from_path(unet_cfg["MODEL"]["class_path"])
         unet: torch.nn.Module = unet_class(**unet_cfg["MODEL"]["KWARGS"])
-        checkpoint = torch.load(
-            self.config.LAYOUT_IDENTIFIER.unet_weight_path, weights_only=True, map_location=self.device
-        )
+        unet_weight_path = resolve_repo_path(self.config.LAYOUT_IDENTIFIER.unet_weight_path)
+        checkpoint = torch.load(unet_weight_path, weights_only=True, map_location=self.device)
         checkpoint = {k.replace("_orig_mod.", ""): v for k, v in checkpoint.items()}
         unet.load_state_dict(checkpoint)
         unet.eval()
@@ -387,7 +386,8 @@ class InferenceWrapper(Module):
         Args:
             segmentation_model: The model to load weights into.
         """
-        checkpoint = torch.load(self.config.SEGMENTATION_MODEL.weight_path, weights_only=True, map_location="cpu")
+        weight_path = resolve_repo_path(self.config.SEGMENTATION_MODEL.weight_path)
+        checkpoint = torch.load(weight_path, weights_only=True, map_location="cpu")
         if isinstance(checkpoint, tuple):
             checkpoint = checkpoint[0]
         checkpoint = {k.replace("_orig_mod.", ""): v for k, v in checkpoint.items()}
